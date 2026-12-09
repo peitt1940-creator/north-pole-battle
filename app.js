@@ -14,28 +14,32 @@ const teams = ['red', 'green', 'gold'];
 const names = {red: '紅隊', green: '綠隊', gold: '金隊'};
 const actionNames = {claim: '占領', attack: '進攻', defend: '防守'};
 const actionIcons = {claim: '🚩', attack: '⚔', defend: '🛡'};
-const eventCards = {
-  2: [
-    ['企鵝上班', '這一輪做體能挑戰時，大家用小碎步前進。'],
-    ['麋鹿迷路', '每位隊員出發前，先在原地慢慢轉一圈。'],
-    ['雪人慢動作', '這一輪的體能動作，全部用慢動作完成。']
-  ],
-  4: [
-    ['北極靜音', '這一輪討論戰術時，只能用手勢。'],
-    ['HO HO HO 稅', '這一輪每次開口前，先說「HO HO HO」。'],
-    ['老闆換人當', '請一位還沒當過指揮的隊員，代表你們說明這輪的行動。']
-  ],
-  6: [
-    ['聖誕定格', '隊伍送出行動後，全員擺出聖誕樹的姿勢，定格三秒。'],
-    ['精靈換手', '請平常最少操作平板的人，負責點選並送出最後一輪的行動。'],
-    ['麋鹿導航', '由一人操作平板，其他隊員用「第幾列、第幾格」指路。']
-  ]
+const roundChallenges = {
+  1: ['頭頂禮物快遞', '派一人把球頂在頭上，走到折返點再回來。球掉了就撿起，從原地繼續。'],
+  2: ['企鵝搬雪球', '派一人用膝蓋夾住球，移動到終點，讓球落在地上的 A4 紙上。途中掉球可重新夾好。'],
+  3: ['聖誕煙囪投球', '派一人從指定位置把球投進紙杯，成功一次就完成。沒投中可以撿回重投。'],
+  4: ['雪橇雙人組', '派兩人各抓 A4 紙的一側，把球放在中間，一起運到折返點再回來。球掉了就放回紙上繼續。'],
+  5: ['禮物彈跳進站', '把紙杯橫放，隊友扶住杯子。另一人從指定位置輕彈球，讓球滾進杯口，成功一次就完成。'],
+  6: ['雪球電梯', '派兩人各用一根食指，從球的兩側夾住球，從桌面抬到肩膀高度，再放回桌上。']
 };
-function drawRoundEvent(round, random = Math.random) {
-  const cards = eventCards[round];
-  if (!cards) return null;
-  const [title, description] = cards[Math.floor(random() * cards.length)];
-  return {title, description};
+const prankInstructions = {
+  2: {title: '聖誕老人出巡', description: '每走一步都要 ho!ho!ho! 笑。'},
+  4: {title: '單腳跳挑戰', description: '使用單腳跳的方式完成體能挑戰。'},
+  6: {title: '頭部寫字暖身', description: '先用頭寫出「我愛資優班」才能出發。'}
+};
+function drawRoundEvent(round) {
+  return prankInstructions[round] || null;
+}
+function renderRoundChallenge() {
+  const challenge = roundChallenges[state.round];
+  const prank = prankInstructions[state.round];
+  $('roundEvent').classList.toggle('hide', !challenge || state.phase === 'finished');
+  $('eventRound').textContent = '第 ' + state.round + ' 輪・' + (prank ? '惡搞指令＋體能事件' : '體能挑戰');
+  $('prankBlock').classList.toggle('hide', !prank);
+  $('prankTitle').textContent = prank ? '薑餅GPT惡搞指令' : '';
+  $('prankDescription').textContent = prank ? prank.title + '：' + prank.description : '';
+  $('eventTitle').textContent = challenge?.[0] || '';
+  $('eventDescription').textContent = challenge?.[1] || '';
 }
 const initial=()=>({round:0,phase:'idle',board:Array(16).fill('empty'),event:'',history:[]});
 let user=null,role=null,team=null,state=initial(),draft=[],kind='claim';
@@ -347,16 +351,18 @@ function render() {
     }
     $('board').append(tile);
   });
-  $('score').innerHTML = teams.map(t => `<p class="score-${t}"><b>${names[t]}</b>：${board.filter(owner => owner === t).length} 格</p>`).join('');
+  renderScores(board);
   renderRevealedMoves();
-  const event = state.event;
-  $('roundEvent').classList.toggle('hide', !event);
-  $('eventRound').textContent = '第 ' + state.round + ' 輪・搞笑事件';
-  $('eventTitle').textContent = typeof event === 'string' ? event.split('：')[0] : event?.title || '';
-  $('eventDescription').textContent = typeof event === 'string' ? event.split('：').slice(1).join('：') : event?.description || '';
+  renderRoundChallenge();
   $('history').textContent = (state.history || []).map(item => `第 ${item.round} 輪：${item.summary}`).join('\n');
 
   if (teacher) {
+    if (state.phase === 'finished' && !state.results && ready && connected) {
+      void updateGame(game => {
+        if (game?.public?.phase !== 'finished' || game.public.results) return;
+        return {...game, public: {...game.public, results: calculateResults(game.public, game.missions)}};
+      });
+    }
     const allDrawn = renderMissionControls();
     $('submissions').innerHTML = teams.map(t => `<div>${names[t]}：${state.submissions?.[t] ? '🔒 已送出' : '⏳ 未送出'}</div>`).join('');
     $('start').disabled = !allDrawn || !ready || !connected || state.phase === 'open' || state.round >= 6;
@@ -569,9 +575,151 @@ $('start').onclick = () => {
   });
 };
 
-function settle(old){const board=Array.from({length:16},(_,i)=>old.board?.[i]||'empty');const subs=old.submissions||{};const moves=teams.flatMap(team=>(subs[team]?.moves||[]).map(m=>({...m,team})));const shields=new Set(moves.filter(m=>m.type==='defend'&&board[m.cell]===m.team).map(m=>m.cell));const attacks=moves.filter(m=>m.type==='attack');const removed=[];for(const m of attacks){if(board[m.cell]!=='empty'&&board[m.cell]!==m.team){if(shields.has(m.cell))shields.delete(m.cell);else removed.push(m.cell)}}for(const c of removed)board[c]='empty';const claims=moves.filter(m=>m.type==='claim');const grouped={};for(const m of claims)(grouped[m.cell]??=[]).push(m.team);for(const [cell,claimants] of Object.entries(grouped)){// 占領僅對回合開始時為空的格子有效
- if((old.board?.[cell]||'empty')==='empty'&&claimants.length===1)board[Number(cell)]=claimants[0];}
- const summary=teams.map(t=>`${names[t]} ${board.filter(x=>x===t).length}格`).join('，');return {...old,board,phase:old.round>=6?'finished':'revealed',history:[...(old.history||[]),{round:old.round,summary}],submissions:null};}
+function adjacentCells(cell) {
+  const row = Math.floor(cell / 4), column = cell % 4;
+  return [row > 0 ? cell - 4 : null, row < 3 ? cell + 4 : null,
+    column > 0 ? cell - 1 : null, column < 3 ? cell + 1 : null].filter(Number.isInteger);
+}
+
+function missionComplete(id, board, owner, defended) {
+  const owns = cell => board[cell] === owner;
+  const count = cells => cells.filter(owns).length;
+  switch (id) {
+    case 'corners': return count([0, 3, 12, 15]) >= 2;
+    case 'center': return count([5, 6, 9, 10]) >= 2;
+    case 'diagonal': return count([0, 5, 10, 15]) >= 3 || count([3, 6, 9, 12]) >= 3;
+    case 'square':
+      return Array.from({length: 9}, (_, index) => {
+        const cell = Math.floor(index / 3) * 4 + index % 3;
+        return count([cell, cell + 1, cell + 4, cell + 5]) >= 3;
+      }).some(Boolean);
+    case 'gifts': return owns(1) && owns(14);
+    case 'border': return [[0, 1, 2, 3], [12, 13, 14, 15], [0, 4, 8, 12], [3, 7, 11, 15]].some(cells => count(cells) >= 3);
+    case 'cities': {
+      const pairs = [];
+      for (let cell = 0; cell < 16; cell++) {
+        if (!owns(cell)) continue;
+        for (const neighbor of adjacentCells(cell)) {
+          if (neighbor > cell && owns(neighbor)) pairs.push([cell, neighbor]);
+        }
+      }
+      return pairs.some(first => pairs.some(second => first.every(cell =>
+        second.every(other => cell !== other && !adjacentCells(cell).includes(other)))));
+    }
+    case 'crossing': return [5, 6, 9, 10].some(cell => owns(cell) && count(adjacentCells(cell)) >= 2);
+    case 'shield': return defended;
+    default: return false;
+  }
+}
+
+function calculateResults(publicState, missionSet) {
+  const board = Array.from({length: 16}, (_, cell) => publicState.board?.[cell] || 'empty');
+  const lines = [];
+  for (let index = 0; index < 4; index++) {
+    lines.push([index * 4, index * 4 + 1, index * 4 + 2, index * 4 + 3]);
+    lines.push([index, index + 4, index + 8, index + 12]);
+  }
+  lines.push([0, 5, 10, 15], [3, 6, 9, 12]);
+  const history = publicState.history || [];
+  const defenseIncomplete = history.some(item => !Object.prototype.hasOwnProperty.call(item, 'defended'));
+  const scores = teams.map(owner => {
+    const cells = board.filter(value => value === owner).length;
+    const completeLines = lines.filter(line => line.every(cell => board[cell] === owner));
+    const defended = history.some(item => item.defended?.[owner] === true);
+    const missionId = missionSet?.[owner] || '';
+    const completed = missionComplete(missionId, board, owner, defended);
+    const linePoints = completeLines.length * 2;
+    const missionPoints = completed ? 2 : 0;
+    const defensePoints = defended ? 1 : 0;
+    return {team: owner, cells, completeLines, linePoints, missionId, completed,
+      missionPoints, defensePoints, defenseIncomplete,
+      total: cells + linePoints + missionPoints + defensePoints};
+  }).sort((left, right) => right.total - left.total);
+  let previousTotal, rank;
+  return scores.map((score, index) => {
+    if (score.total !== previousTotal) rank = index + 1;
+    previousTotal = score.total;
+    return {...score, rank};
+  });
+}
+
+let scoreViewKey = '';
+function renderScores(board) {
+  const results = state.phase === 'finished' ? state.results : null;
+  const key = JSON.stringify([state.session, state.phase, results || board]);
+  if (key === scoreViewKey) return;
+  scoreViewKey = key;
+  const container = $('score');
+  container.replaceChildren();
+  $('scoreTitle').textContent = state.phase === 'finished' ? '🏆 最終排名' : '🏆 即時戰況';
+  if (!results) {
+    for (const owner of teams) {
+      const row = document.createElement('p');
+      row.className = 'score-' + owner;
+      row.textContent = names[owner] + '：' + board.filter(value => value === owner).length + ' 格';
+      container.append(row);
+    }
+    return;
+  }
+  for (const score of results) {
+    const section = document.createElement('section');
+    section.className = 'final-score';
+    const heading = document.createElement('p');
+    heading.className = 'score-' + score.team;
+    heading.textContent = '第 ' + score.rank + ' 名 ' + names[score.team] + '　' + score.total + ' 星';
+    const details = document.createElement('details');
+    details.open = true;
+    const summary = document.createElement('summary');
+    summary.textContent = '隊伍目標與計分明細';
+    details.append(summary);
+    const mission = missions[score.missionId];
+    const rows = [
+      '目標：' + (mission ? mission.join('。') : '未抽任務'),
+      '任務結果：' + (score.completed ? '完成' : '未完成'),
+      '占領 ' + score.cells + ' 格，' + score.cells + ' 星',
+      '完整四連線 ' + (score.completeLines || []).length + ' 條，' + score.linePoints + ' 星',
+      '祕密任務，' + score.missionPoints + ' 星',
+      '成功防守獎勵，' + score.defensePoints + ' 星（最多 1 星）'
+    ];
+    if (score.defenseIncomplete) rows.push('舊版回合缺少防守紀錄，防守相關分數請老師補核。');
+    for (const value of rows) {
+      const row = document.createElement('p');
+      row.textContent = value;
+      details.append(row);
+    }
+    section.append(heading, details);
+    container.append(section);
+  }
+}
+
+function settle(old) {
+  const startBoard = Array.from({length: 16}, (_, cell) => old.board?.[cell] || 'empty');
+  const board = [...startBoard];
+  const submissions = old.submissions || {};
+  const moves = teams.flatMap(owner => (submissions[owner]?.moves || []).map(move => ({...move, team: owner})));
+  const shields = new Set(moves.filter(move => move.type === 'defend' && startBoard[move.cell] === move.team).map(move => move.cell));
+  const defended = Object.fromEntries(teams.map(owner => [owner, false]));
+  for (const move of moves.filter(move => move.type === 'attack')) {
+    if (startBoard[move.cell] === 'empty' || startBoard[move.cell] === move.team) continue;
+    if (shields.has(move.cell)) {
+      shields.delete(move.cell);
+      defended[startBoard[move.cell]] = true;
+    } else {
+      board[move.cell] = 'empty';
+    }
+  }
+  const claims = {};
+  for (const move of moves.filter(move => move.type === 'claim')) {
+    (claims[move.cell] ??= []).push(move.team);
+  }
+  for (const [cell, claimants] of Object.entries(claims)) {
+    if (startBoard[cell] === 'empty' && claimants.length === 1) board[cell] = claimants[0];
+  }
+  const summary = teams.map(owner => names[owner] + ' ' + board.filter(value => value === owner).length + '格').join('，');
+  return {...old, board, phase: old.round >= 6 ? 'finished' : 'revealed',
+    history: [...(old.history || []), {round: old.round, summary, defended}], submissions: null};
+}
+
 $('resolve').onclick = () => {
   if (!ready || !connected || state.phase !== 'open') return;
   const {round, session} = state;
@@ -595,6 +743,7 @@ $('resolve').onclick = () => {
 
     const {submissions: discarded, ...result} = settle({...current, submissions});
     const revealed = Object.fromEntries(teams.map(t => [t, submissions[t] || {round}]));
+    if (result.phase === 'finished') result.results = calculateResults(result, game.missions);
     const next = advance ? {...result, round: round + 1, phase: 'open', event} : result;
     return {missions: game.missions, public: {...next, revealed}};
   });
