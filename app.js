@@ -133,12 +133,12 @@ for (const [title, description] of Object.values(missions)) {
   option.append(heading, detail);
   $('missionOptions').append(option);
 }
-$('readRules').onclick = () => { saveProgress('rules', true); renderViews(); window.scrollTo(0, 0); };
-$('backRules').onclick = () => { saveProgress('rules', false); renderViews(); window.scrollTo(0, 0); };
+$('readRules').onclick = () => { saveProgress('rules', true); render(); window.scrollTo(0, 0); };
+$('backRules').onclick = () => { saveProgress('rules', false); render(); window.scrollTo(0, 0); };
 $('enterGame').onclick = () => {
   if (!ready || !team || !teamMission) return;
   saveProgress('mission', {id: teamMission, session: state.session ?? null});
-  renderViews();
+  render();
   window.scrollTo(0, 0);
 };
 $('showControl').onclick = () => {
@@ -296,7 +296,7 @@ onAuthStateChanged(auth, async current => {
         const stopMission = onValue(ref(db, 'game/missions/' + team), result => {
           const nextMission = result.val();
           teamMission = missions[nextMission] ? nextMission : null;
-          renderViews();
+          render();
         }, showReadError);
         stopGame = () => { stopPublic(); stopSubmission(); stopMission(); };
       } else {
